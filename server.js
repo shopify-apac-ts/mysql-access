@@ -29,7 +29,7 @@ const dbConfig = {
 const pool = mysql.createPool(dbConfig);
 
 // Function to execute MySQL query
-function executeQuery(query) {
+function executeQuery(query, params = []) {
   return new Promise((resolve, reject) => {
     pool.getConnection((err, connection) => {
       if (err) {
@@ -42,7 +42,7 @@ function executeQuery(query) {
       }
       console.log('Database connection successful');
 
-      connection.query(query, (error, results, fields) => {
+      connection.query(query, params, (error, results, fields) => {
         connection.release(); // Always release the connection back to the pool
         
         if (error) {
@@ -86,8 +86,10 @@ app.post('/', async (req, res) => {
     let finalQuery;
     let queryType = mysqlCommand.toUpperCase();
 
-    // Handle new structured format for UPDATE and INSERT commands
-    if ((queryType === 'UPDATE' || queryType === 'INSERT') && req.body && req.body.command) {
+    console.log('Query type:', queryType);
+    console.log('Request body:', req.body);
+    // Handle new structured format for UPDATE, INSERT, and SELECT commands
+    if ((queryType === 'UPDATE' || queryType === 'INSERT' || queryType === 'SELECT') && req.body && req.body.command) {
       if (queryType === 'UPDATE') {
         const { command, purchase_request_id, updateData, table } = req.body;
         
@@ -128,6 +130,42 @@ app.post('/', async (req, res) => {
         });
 
         finalQuery = command;
+      } else if (queryType === 'SELECT') {
+        const { command, action, table, columns, searchField, searchValue, searchType } = req.body;
+        
+        if (!command || !action) {
+          return res.status(400).json({
+            error: 'Invalid SELECT request',
+            message: 'For SELECT commands, please provide command and action in request body'
+          });
+        }
+
+        if (action !== 'select') {
+            return res.status(400).json({
+            error: 'Invalid SELECT action',
+            message: 'For SELECT commands, action must be "select"'
+          });
+        }
+
+        // For structured search commands, validate search parameters
+        if (searchType === 'like' && (!searchField || searchValue === undefined)) {
+          return res.status(400).json({
+            error: 'Invalid LIKE search parameters',
+            message: 'For LIKE searches, please provide searchField and searchValue'
+          });
+        }
+
+        console.log('Processing structured SELECT command:', {
+          command: command,
+          action: action,
+          table: table || 'not specified',
+          columns: columns || 'not specified',
+          searchField: searchField || 'not specified',
+          searchValue: searchValue || 'not specified',
+          searchType: searchType || 'not specified'
+        });
+
+        finalQuery = command;
       }
     } else {
       // Use the original behavior for all other commands (SELECT, etc.)
@@ -144,7 +182,7 @@ app.post('/', async (req, res) => {
       success: true,
       query: finalQuery,
       result: result,
-      requestType: (queryType === 'UPDATE' || queryType === 'INSERT') && req.body && req.body.command ? 'structured' : 'legacy'
+      requestType: (queryType === 'UPDATE' || queryType === 'INSERT' || queryType === 'SELECT') && req.body && req.body.command ? 'structured' : 'legacy'
     });
 
   } catch (error) {
@@ -173,7 +211,7 @@ app.get('/health', (req, res) => {
 // Test database connection endpoint
 app.get('/test-connection', async (req, res) => {
   try {
-    const result = await executeQuery('SELECT 1 as test');
+    const result = await executeQuery('SHOW DATABASES');
     res.json({
       status: 'Connected',
       message: 'Database connection successful',
@@ -196,6 +234,8 @@ app.listen(PORT, () => {
   console.log('    - Legacy: command in header (mysql-command)');
   console.log('    - Structured UPDATE: command, purchase_request_id, updateData in body');
   console.log('    - Structured INSERT: command, action in body');
+  console.log('    - Structured SELECT: command, action, table, columns, searchField, searchValue, searchType in body');
+//  console.log('  POST /sync-customer - Sync Shopify customer data to MySQL');
   console.log('  GET /health - Health check');
   console.log('  GET /test-connection - Test database connection');
   console.log('\nDatabase configuration:');
